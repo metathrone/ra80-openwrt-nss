@@ -1,0 +1,195 @@
+name: Build OpenWrt NSS RA80 (Full WPA)
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "build = 完整编译固件；configure = 仅校验上游源码、feeds 与 .config（不编译）"
+        type: choice
+        options: [build, configure]
+        default: build
+      wpad_variant:
+        description: "完整 WPA / 802.1X 实现（推荐 wpad-openssl，兼容老旧企业 RADIUS TLS）"
+        type: choice
+        options: [wpad-openssl, wpad-mbedtls]
+        default: wpad-openssl
+      publish_release:
+        description: "编译成功后发布到 GitHub Releases（自动清理旧 Release，仅保留最新一版）"
+        type: boolean
+        default: true
+      source_branch:
+        description: "上游 kuncy7/openwrt-nss-edma 分支"
+        type: string
+        default: "c3po-tag-8021q"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ra80-openwrt-nss-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TZ: Asia/Shanghai
+  BUILD_DIR: /mnt/openwrt-ra80
+  FORCE_UNSAFE_CONFIGURE: "1"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Checkout build recipe
+        uses: actions/checkout@v7
+
+      - name: Prepare hosted runner
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force >/dev/null 2>&1 || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang flex bison g++ gawk gcc-multilib g++-multilib \
+            gettext git libncurses-dev libssl-dev python3 python3-setuptools \
+            rsync swig unzip zlib1g-dev file wget curl ca-certificates \
+            subversion time patch pkg-config libelf-dev xsltproc \
+            bzip2 gzip xz-utils zstd cpio bc jq ccache
+          sudo install -d -o "$USER" -g "$(id -gn)" "$BUILD_DIR"
+          df -h / /mnt
+
+      - name: Clone upstream kuncy7/openwrt-nss-edma
+        run: |
+          set -euo pipefail
+          git clone --depth=50 -b "${{ inputs.source_branch }}" \
+            https://github.com/kuncy7/openwrt-nss-edma.git "$BUILD_DIR"
+          git -C "$BUILD_DIR" rev-parse --short HEAD > "$BUILD_DIR/source-commit.txt"
+          git -C "$BUILD_DIR" log -1 --format="%h %cs %s" > "$BUILD_DIR/source-head.txt"
+          echo "Upstream commit: $(cat "$BUILD_DIR/source-head.txt")"
+
+      - name: Update and install feeds (including kuncy7/nss-packages)
+        working-directory: ${{ env.BUILD_DIR }}
+        run: |
+          set -euo pipefail
+          ./scripts/feeds update -a 2>&1 | tee feeds-update.log
+          ./scripts/feeds install -a 2>&1 | tee feeds-install.log
+          git -C feeds/nss log -1 --format="%h %cs %s" > nss-feed-head.txt
+          echo "NSS feed head: $(cat nss-feed-head.txt)"
+
+      - name: Configure and verify .config (RA80 + NSS 256m + Full WPA)
+        working-directory: ${{ env.BUILD_DIR }}
+        run: |
+          set -euo pipefail
+          rm -rf tmp
+          if [ -d "$GITHUB_WORKSPACE/files" ]; then
+            cp -rv "$GITHUB_WORKSPACE/files/." files/
+          fi
+          python3 "$GITHUB_WORKSPACE/scripts/configure.py" \
+            "$BUILD_DIR" "$GITHUB_WORKSPACE/config.seed" "${{ inputs.wpad_variant }}"
+          make defconfig 2>&1 | tee defconfig.log
+          python3 "$GITHUB_WORKSPACE/scripts/verify_config.py" \
+            "$GITHUB_WORKSPACE/config.seed" .config "$BUILD_DIR" "${{ inputs.wpad_variant }}"
+
+      - name: Download packages
+        working-directory: ${{ env.BUILD_DIR }}
+        run: |
+          set -euo pipefail
+          make download -j8 2>&1 | tee download.log
+          find dl -type f -empty -exec ls -l {} \; -delete
+
+      - name: Build firmware
+        if: inputs.operation == 'build'
+        working-directory: ${{ env.BUILD_DIR }}
+        run: |
+          set -euo pipefail
+          make -j"$(nproc)" 2>&1 | tee build.log || make -j1 V=s 2>&1 | tee build-retry.log
+
+      - name: Collect firmware images
+        if: inputs.operation == 'build'
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/firmware"
+          TARGET_DIR="$BUILD_DIR/bin/targets/qualcommax/ipq50xx"
+          cp -v "$TARGET_DIR"/*xiaomi_ra80* "$GITHUB_WORKSPACE/firmware/"
+          for f in config.buildinfo feeds.buildinfo version.buildinfo; do
+            [ -f "$TARGET_DIR/$f" ] && cp -v "$TARGET_DIR/$f" "$GITHUB_WORKSPACE/firmware/"
+          done
+          for meta in source-commit.txt source-head.txt nss-feed-head.txt; do
+            [ -f "$BUILD_DIR/$meta" ] && cp -v "$BUILD_DIR/$meta" "$GITHUB_WORKSPACE/firmware/"
+          done
+          (cd "$GITHUB_WORKSPACE/firmware" && sha256sum * > sha256sums.txt)
+          ls -lh "$GITHUB_WORKSPACE/firmware"
+
+      - name: Upload firmware artifact
+        if: success() && inputs.operation == 'build'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ra80-openwrt-nss-${{ github.run_number }}-${{ github.run_attempt }}
+          path: firmware/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ra80-diagnostics-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            /mnt/openwrt-ra80/*.log
+            /mnt/openwrt-ra80/.config
+            /mnt/openwrt-ra80/source-commit.txt
+            /mnt/openwrt-ra80/source-head.txt
+            /mnt/openwrt-ra80/nss-feed-head.txt
+          if-no-files-found: warn
+          retention-days: 14
+          include-hidden-files: true
+
+  release:
+    needs: build
+    if: inputs.operation == 'build' && inputs.publish_release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download firmware artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: ra80-openwrt-nss-${{ github.run_number }}-${{ github.run_attempt }}
+          path: firmware/
+
+      - name: Create GitHub Release (keep latest only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SRC_HEAD=$(cat firmware/source-head.txt 2>/dev/null || echo "${{ inputs.source_branch }}")
+          NSS_HEAD=$(cat firmware/nss-feed-head.txt 2>/dev/null || echo "ipq50xx-rebase")
+          TAG="ra80-nss-$(date +%Y%m%d)-r${{ github.run_number }}"
+
+          cat > release_notes.md <<EOF
+          ## Xiaomi Router AX3000 (RA80) OpenWrt NSS (Full WPA)
+
+          - **Upstream Source**: \`kuncy7/openwrt-nss-edma\` (${{ inputs.source_branch }}) — \`${SRC_HEAD}\`
+          - **NSS Feed**: \`kuncy7/nss-packages\` (ipq50xx-rebase) — \`${NSS_HEAD}\`
+          - **Hardware Profile**: IPQ5018 + QCA8337 + QCN6122, **256MB Low-Memory NSS Profile** (Firmware \`12.2-156\`), **Dual-Slot Stock Partition Layout** (\`rootfs\` / \`rootfs_1\`), **Auto SPI-NAND ECC** (supports both 64B & 128B OOB flash chips)
+          - **Full WPA / 802.1X**: \`${{ inputs.wpad_variant }}\` (WPA2/WPA3-Enterprise, PEAPv0/v1, EAP-GTC, MSCHAPv2, EAP-TLS, TTLS, 802.11s Mesh, Wired 802.1X)
+          - **Included**: LuCI (中文界面 + HTTPS), \`luci-app-nss\`, \`sqm-scripts-nss\`, \`luci-app-sqm\`, WireGuard, \`uboot-envtools\`, \`openssh-sftp-server\`, \`iperf3\`, \`ip-full\`, \`ethtool\`
+
+          ### Files
+          - \`*-squashfs-factory.ubi\`: 首次从小米原厂 SSH 刷入空闲分区使用
+          - \`*-squashfs-sysupgrade.bin\`: 已在 OpenWrt 中升级使用（仅覆盖当前槽位，保留另一槽位原厂系统）
+          - \`*-initramfs-uImage.itb\`: UART/TFTP 内存临时启动救砖使用
+          EOF
+
+          gh release create "$TAG" firmware/* \
+            --repo "${{ github.repository }}" \
+            --title "Xiaomi AX3000 (RA80) OpenWrt NSS ${TAG}" \
+            --notes-file release_notes.md
+
+          # Keep only the latest release and delete older releases + tags
+          for old_tag in $(gh release list --repo "${{ github.repository }}" --limit 100 --json tagName -q ".[] | select(.tagName != \"$TAG\") | .tagName"); do
+            gh release delete "$old_tag" --repo "${{ github.repository }}" --yes --cleanup-tag || true
+          done

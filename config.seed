@@ -1,0 +1,79 @@
+# Target: Xiaomi Router AX3000 (RA80, Qualcomm IPQ5018, 256MB RAM, 128MB SPI-NAND dual-slot)
+CONFIG_TARGET_qualcommax=y
+CONFIG_TARGET_qualcommax_ipq50xx=y
+CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_xiaomi_ra80=y
+# CONFIG_TARGET_MULTI_PROFILE is not set
+
+# Build options
+CONFIG_DEVEL=y
+CONFIG_CCACHE=y
+CONFIG_AUTOREMOVE=y
+# CONFIG_KERNEL_DEBUG_INFO is not set
+CONFIG_KERNEL_BUILD_DOMAIN="ra80-openwrt-nss"
+CONFIG_KERNEL_BUILD_USER="metathrone"
+
+# Qualcomm IPQ5018 NSS hardware offload (256MB low-memory profile + firmware 12.2-156)
+CONFIG_NSS_MEM_PROFILE_LOW=y
+CONFIG_NSS_FIRMWARE_VERSION_12_2=y
+# CONFIG_NSS_FIRMWARE_VERSION_12_5 is not set
+CONFIG_PACKAGE_nss-tools-dwmac=y
+CONFIG_PACKAGE_nss-firmware=y
+CONFIG_NSS_DRV_VLAN_ENABLE=y
+CONFIG_NSS_DRV_IPV6_ENABLE=y
+CONFIG_NSS_DRV_PPPOE_ENABLE=y
+CONFIG_NSS_DRV_SHAPER_ENABLE=y
+CONFIG_NSS_DRV_IGS_ENABLE=y
+CONFIG_NSS_DRV_WIFIOFFLOAD_ENABLE=y
+CONFIG_NSS_DRV_WIFI_EXT_VDEV_ENABLE=y
+CONFIG_PACKAGE_kmod-qca-nss-drv-pppoe=y
+CONFIG_PACKAGE_kmod-qca-nss-drv-netlink=y
+CONFIG_PACKAGE_kmod-qca-nss-drv-qdisc=y
+CONFIG_PACKAGE_kmod-qca-nss-drv-igs=y
+CONFIG_PACKAGE_nssinfo=y
+CONFIG_PACKAGE_libnl-nss=y
+
+# ath11k Wi-Fi NSS offload + 802.11s mesh support
+CONFIG_PACKAGE_MAC80211_NSS_SUPPORT=y
+CONFIG_ATH11K_NSS_SUPPORT=y
+CONFIG_ATH11K_NSS_MESH_SUPPORT=y
+CONFIG_PACKAGE_ATH_DEBUG=y
+
+# SQM in NSS firmware (disabled by default in /etc/config/sqm)
+CONFIG_PACKAGE_sqm-scripts=y
+CONFIG_PACKAGE_sqm-scripts-nss=y
+CONFIG_PACKAGE_tc-full=y
+
+# Full WPA2/WPA3-Enterprise 802.1X support (PEAPv0/v1, EAP-GTC, MSCHAPv2, EAP-TLS, TTLS, Mesh, Wired 802.1X)
+# Disable basic/mesh/mini wpad variants to avoid package conflicts
+# CONFIG_PACKAGE_wpad-basic-mbedtls is not set
+# CONFIG_PACKAGE_wpad-basic-openssl is not set
+# CONFIG_PACKAGE_wpad-basic-wolfssl is not set
+# CONFIG_PACKAGE_wpad-mesh-mbedtls is not set
+# CONFIG_PACKAGE_wpad-mesh-openssl is not set
+# CONFIG_PACKAGE_wpad-mini is not set
+CONFIG_PACKAGE_wpad-openssl=y
+CONFIG_PACKAGE_openssl-util=y
+
+# LuCI Web UI (Chinese + HTTPS via OpenSSL + NSS + SQM)
+CONFIG_LUCI_LANG_zh_Hans=y
+CONFIG_PACKAGE_luci=y
+CONFIG_PACKAGE_luci-ssl-openssl=y
+CONFIG_PACKAGE_luci-app-nss=y
+CONFIG_PACKAGE_luci-app-sqm=y
+CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-package-manager-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-sqm-zh-cn=y
+
+# WireGuard & essential networking / flash tools
+CONFIG_PACKAGE_kmod-wireguard=y
+CONFIG_PACKAGE_wireguard-tools=y
+CONFIG_PACKAGE_luci-proto-wireguard=y
+CONFIG_PACKAGE_ip-full=y
+CONFIG_PACKAGE_iperf3=y
+CONFIG_PACKAGE_ethtool=y
+CONFIG_PACKAGE_dumpimage=y
+CONFIG_PACKAGE_uboot-envtools=y
+CONFIG_PACKAGE_openssh-sftp-server=y
+CONFIG_PACKAGE_curl=y
+CONFIG_PACKAGE_ca-bundle=y
